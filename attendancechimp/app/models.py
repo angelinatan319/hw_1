@@ -24,6 +24,9 @@ import string
 import random
 from zoneinfo import ZoneInfo
 
+from PIL import Image
+from pyzbar.pyzbar import decode
+
 logger = logging.getLogger(__name__) # set up tracking, auditing, and debugging
                                                                # allows using logger.warning(), logger.error(), 
                                                                # logger.info(), etc. Better than print() for debuggin... 
@@ -155,7 +158,7 @@ class Enrollment(models.Model):
 # Lecture
 # ---------------------------------------------------------------------------
 
-def generate_qr_identifier(length=12):
+def generate_qr_identifier(length=16):
     """
     Return a random string of letters and digits to encode in a lecture's
     QR code. Used as the default for Lecture.qr_identifier.
@@ -281,3 +284,25 @@ def getUploadsForCourse(course):
 
     # 4. Return only the valid uploads
     return valid
+
+
+def decodeQR(image):
+    """
+    Return the text encoded in the image's QR code, or None if the image
+    has no readable QR code (or isn't an image at all).
+
+    image : an uploaded file (request.FILES['imageUpload']) or a file
+            opened with open(path, 'rb').
+    """
+    try:
+        codes = decode(Image.open(image))
+    except Exception:
+        return None
+    finally:
+        try:
+            image.seek(0)  # rewind so the file can still be saved afterwards
+        except Exception:
+            pass
+    if not codes:
+        return None
+    return codes[0].data.decode("utf-8")

@@ -21,7 +21,8 @@ import io
 from django.views.decorators.http import require_GET, require_POST
 from django.views.decorators.csrf import csrf_exempt
 from .models import (InstructorProfile, StudentProfile, Course, Lecture, QRCodeUpload,
-                     getUploadsForCourse)
+                     getUploadsForCourse, decodeQR, record_upload)
+from django.db import IntegrityError
 
 
 def get_instructor(user):
@@ -204,8 +205,17 @@ def createLecture(request):
     if course is None:
         return HttpResponse("Course not found", status=400)
 
-    # 4. Create the lecture for today (qr_identifier is generated automatically)
-    Lecture.objects.create(course=course, date=timezone.localdate())
+    # 4. Create the lecture for today. Use qrdata if given; otherwise
+    #    qr_identifier is generated automatically (16 random letters/digits).
+    qrdata = request.POST.get("qrdata", "").strip()
+    try:
+        if qrdata:
+            Lecture.objects.create(course=course, date=timezone.localdate(),
+                                   qr_identifier=qrdata)
+        else:
+            Lecture.objects.create(course=course, date=timezone.localdate())
+    except IntegrityError:
+        return HttpResponse("A lecture with that QR identifier already exists", status=400)
 
     return HttpResponse("Lecture created", status=200)
 
@@ -225,10 +235,16 @@ def createQRCodeUpload(request):
     if image is None:
         return HttpResponse("Missing imageUpload file", status=400)
 
-    # 4. Save it (uploaded_at is set automatically; lecture stays empty for now)
-    QRCodeUpload.objects.create(student=student, image=image)
+    # 4. Decode the QR code and store the upload, linked to the matching
+    #    lecture if there is one. Invalid uploads are stored too (lecture=None).
+    qr_text = decodeQR(image)
+    upload = record_upload(student, image, qr_text)
 
-    return HttpResponse("Upload received", status=200)
+    # 5. Reject if there was no QR code or it matched no lecture
+    if upload.lecture is None:
+        return JsonResponse({"error": "Invalid QR code"}, status=400)
+
+    return JsonResponse({"status": "ok"}, status=200)
 
 def dumpUploads(request):
     # 1. Authorization first, instructors only
@@ -280,4 +296,3 @@ def getUploads(request):
 
     # 4. Return it as JSON (safe=False because it's a list, not a dict)
     return JsonResponse(data, safe=False)
-
